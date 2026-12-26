@@ -1,15 +1,20 @@
 import os
 import re
+import json
 import time
 import calendar
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import feedparser
 import requests
 from google import genai
 
-HOURS_BACK = 24
-MAX_ARTICLES_PER_FEED = 5
+HOURS_BACK = 18
+MAX_ARTICLES_PER_FEED = 6
 TELEGRAM_MAX_LEN = 4000
+HISTORY_FILE = "history.json"
+MAX_HISTORY_REPORTS = 3
+MAX_SEEN_URLS = 600
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/1.0)"
@@ -46,6 +51,36 @@ FEEDS = {
 }
 
 
+def load_history() -> dict:
+    if os.path.exists(HISTORY_FILE):
+        try:
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return {
+                    "seen_urls": data.get("seen_urls", []),
+                    "recent_reports": data.get("recent_reports", []),
+                }
+        except Exception as e:
+            print(f"[INFO] Nie udało się wczytać historii ({e}), tworzę nową.")
+    return {"seen_urls": [], "recent_reports": []}
+
+
+def save_history(history: dict, new_urls: list[str], report_text: str, timestamp_str: str):
+    seen = list(dict.fromkeys(history["seen_urls"] + new_urls))[-MAX_SEEN_URLS:]
+    reports = history["recent_reports"] + [
+        {"timestamp": timestamp_str, "text": report_text}
+    ]
+    reports = reports[-MAX_HISTORY_REPORTS:]
+
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(
+            {"seen_urls": seen, "recent_reports": reports},
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
+
+
 def clean_html(raw_text: str) -> str:
     return re.sub(r"<[^>]+>", "", raw_text or "").strip()
 
@@ -58,9 +93,10 @@ def is_recent(entry, cutoff_utc: datetime) -> bool:
     return pub_dt >= cutoff_utc
 
 
-def fetch_news() -> str:
+def fetch_news(seen_urls: set[str]) -> tuple[str, list[str]]:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=HOURS_BACK)
     sections = []
+    fetched_urls = []
 
     for region, urls in FEEDS.items():
         region_articles = []
@@ -77,46 +113,63 @@ def fetch_news() -> str:
                     if not is_recent(entry, cutoff):
                         continue
 
+                    link = entry.get("link", "").strip()
+                    if not link or link in seen_urls:
+                        continue
+
                     title = clean_html(entry.get("title", "Brak tytułu"))
                     summary = clean_html(entry.get("summary", ""))[:220]
-                    link = entry.get("link", "")
 
-                    if link:
-                        region_articles.append(
-                            f"- Tytuł: {title}\n  Opis: {summary}\n  Link: {link}"
-                        )
-                        count += 1
+                    region_articles.append(
+                        f"- Tytuł: {title}\n  Opis: {summary}\n  Link: {link}"
+                    )
+                    fetched_urls.append(link)
+                    count += 1
             except Exception as e:
                 print(f"[BŁĄD RSS] {url}: {e}")
 
         if region_articles:
             sections.append(f"=== {region} ===\n" + "\n".join(region_articles))
 
-    return "\n\n".join(sections)
+    return "\n\n".join(sections), fetched_urls
 
 
-def summarize_news(raw_news: str) -> str:
+def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) -> str:
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    today_str = datetime.now().strftime("%d.%m.%Y")
+    edition = "☀️ PORANNY RAPORT" if now_pl.hour < 14 else "🌆 WIECZORNY RAPORT"
+    date_str = now_pl.strftime("%d.%m.%Y, %H:%M")
+
+    if recent_reports:
+        history_block = "\n\n---\n\n".join(
+            f"[{r['timestamp']}]\n{r['text']}" for r in recent_reports
+        )
+    else:
+        history_block = "Brak wcześniejszych raportów."
 
     prompt = f"""
-    Jesteś głównym analitykiem geopolitycznym. Przygotuj poranny raport z dnia {today_str} po polsku.
+    Jesteś głównym analitykiem geopolitycznym. Przygotuj po polsku raport:
+    <b>{edition} ({date_str})</b>
 
-    ZASADY KRYTYCZNE:
-    1. Podziel raport na sekcje:
+    ZASADY KRYTYCZNE (PAMIĘĆ I AKTUALIZACJE):
+    1. Poniżej masz POPRZEDNIE RAPORTY, które użytkownik już przeczytał.
+    2. ZAKAZ DUBLI: Jeśli w NOWYCH DANYCH pojawia się temat opisany już w poprzednich raportach i nie wnosi żadnych istotnych nowych faktów — CAŁKOWICIE GO POMIŃ.
+    3. AKTUALIZACJE (🔄): Jeśli nowe artykuły wnoszą ważny rozwój wydarzeń do wcześniejszego tematu (np. oficjalna reakcja, decyzja, eskalacja, nowe liczby) — uwzględnij go, zacznij nagłówek od „🔄 [AKTUALIZACJA]” i napisz krótko, co dokładnie nowego się wydarzyło względem poprzedniego raportu.
+    4. Podziel raport na sekcje (pomiń sekcję, jeśli nie ma w niej nic nowego):
        <b>🇵🇱 POLSKA</b>
        <b>🇪🇺 EUROPA I WSCHÓD</b>
        <b>🌍 ŚWIAT I GEOPOLITYKA</b>
        <b>🌏 AZJA I PACYFIK</b>
-    2. Usuń duplikaty (jeśli 3 źródła piszą o tym samym, połącz to w jeden punkt).
-    3. Wybierz łącznie maksymalnie 12 najważniejszych wydarzeń (po 2-4 na sekcję).
-    4. Każdy punkt to: pogrubiony krótki nagłówek, 1-2 konkretne zdania sedna oraz link w formacie HTML: <a href="URL">Źródło</a>.
-    5. Używaj WYŁĄCZNIE linków podanych poniżej. Nie wymyślaj żadnych adresów URL.
-    6. FORMATOWANIE: Używaj TYLKO tagów HTML obsługiwanych przez Telegram: <b>, <i>, <a href="...">.
+    5. Usuń duplikaty między mediami i wybierz maksymalnie 10–12 najważniejszych, świeżych punktów.
+    6. Każdy punkt to: pogrubiony krótki nagłówek, 1–2 konkretne zdania sedna oraz link HTML: <a href="URL">Źródło</a>.
+    7. Używaj WYŁĄCZNIE linków z NOWYCH DANYCH. Nie wymyślaj URL-i.
+    8. FORMATOWANIE: Używaj TYLKO tagów HTML obsługiwanych przez Telegram: <b>, <i>, <a href="...">.
        ZABRONIONE są tagi <p>, <br>, <ul>, <li>, <h1> oraz znaczniki Markdown (**, ##, ```).
        Zawsze domykaj każdy otwarty tag HTML.
 
-    DANE ŹRÓDŁOWE:
+    POPRZEDNIE RAPORTY (JUŻ WYSŁANE):
+    {history_block}
+
+    NOWE DANE ŹRÓDŁOWE:
     {raw_news}
     """
 
@@ -130,7 +183,7 @@ def summarize_news(raw_news: str) -> str:
         except Exception:
             if attempt == 2:
                 raise
-            print(f"Serwer AI chwilowo zajęty, ponawiam za 10s... (próba {attempt + 1}/3)")
+            print(f"Serwer AI zajęty, ponawiam za 10s... (próba {attempt + 1}/3)")
             time.sleep(10)
 
     text = response.text.strip()
@@ -197,14 +250,25 @@ def send_telegram(text: str):
 
 
 if __name__ == "__main__":
-    print("Pobieranie newsów z ostatnich 24h...")
-    raw_news = fetch_news()
+    now_pl = datetime.now(ZoneInfo("Europe/Warsaw"))
+
+    if os.environ.get("CHECK_WARSAW_HOUR") == "1":
+        if now_pl.hour not in (10, 18):
+            print(f"Aktualna godzina w Polsce: {now_pl.strftime('%H:%M')} — pomijam (cel: 10:00 lub 18:00).")
+            raise SystemExit(0)
+
+    history = load_history()
+    seen_set = set(history["seen_urls"])
+
+    print("Pobieranie nowych artykułów...")
+    raw_news, new_urls = fetch_news(seen_set)
 
     if not raw_news.strip():
-        print("Brak nowych artykułów.")
+        print("Brak nowych artykułów od ostatniego raportu.")
     else:
-        print("Generowanie raportu przez AI...")
-        briefing = summarize_news(raw_news)
+        print(f"Znaleziono {len(new_urls)} nowych artykułów. Generuję raport...")
+        briefing = summarize_news(raw_news, history["recent_reports"], now_pl)
         print("Wysyłanie na Telegram...")
         send_telegram(briefing)
-        print("Gotowe!")
+        save_history(history, new_urls, briefing, now_pl.strftime("%d.%m.%Y %H:%M"))
+        print("Gotowe! Pamięć raportów zaktualizowana.")
