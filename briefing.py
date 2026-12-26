@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import html
 import time
 import calendar
 from datetime import datetime, timedelta, timezone
@@ -8,45 +9,68 @@ from zoneinfo import ZoneInfo
 import feedparser
 import requests
 from google import genai
+from google.genai import types
 
 HOURS_BACK = 18
-MAX_ARTICLES_PER_FEED = 6
-TELEGRAM_MAX_LEN = 4000
+MAX_ARTICLES_PER_FEED = 8
+TELEGRAM_MAX_LEN = 3900
 HISTORY_FILE = "history.json"
 MAX_HISTORY_REPORTS = 3
-MAX_SEEN_URLS = 600
+MAX_SEEN_URLS = 1500
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/1.0)"
+    "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/2.0)"
 }
 
 GN = "htt" + "ps://news.google.com/rss/search?q=site:"
 
 FEEDS = {
-    "POLSKA (Polityka, Gospodarka, Analizy)": [
+    "🇵🇱 POLSKA": [
         "https://www.osw.waw.pl/pl/rss.xml",
         "https://www.pism.pl/rss",
         "https://www.rp.pl/rss_main",
-        GN + "gazetaprawna.pl&hl=pl&gl=PL&ceid=PL:pl",
         "https://defence24.pl/rss",
         "https://www.bankier.pl/rss/wiadomosci.xml",
+        GN + "pap.pl&hl=pl&gl=PL&ceid=PL:pl",
+        GN + "gazetaprawna.pl&hl=pl&gl=PL&ceid=PL:pl",
+        GN + "pb.pl&hl=pl&gl=PL&ceid=PL:pl",
+        GN + "energetyka24.com&hl=pl&gl=PL&ceid=PL:pl",
     ],
-    "EUROPA I WSCHÓD": [
+    "🇪🇺 EUROPA I WSCHÓD": [
         GN + "politico.eu&hl=en-US&gl=US&ceid=US:en",
         GN + "kyivindependent.com&hl=en-US&gl=US&ceid=US:en",
         "https://www.france24.com/en/europe/rss",
         "https://rss.dw.com/rdf/rss-en-world",
+        "https://www.euronews.com/rss",
+        "https://www.theguardian.com/world/europe-news/rss",
+        "https://meduza.io/rss/en/all",
     ],
-    "ŚWIAT I GEOPOLITYKA GLOBALNA": [
-        "https://feeds.bbci.co.uk/news/world/rss.xml",
-        "https://www.aljazeera.com/xml/rss/all.xml",
-        "https://foreignpolicy.com/feed/",
+    "🇺🇸 AMERYKI": [
         "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+        GN + "reuters.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "apnews.com&hl=en-US&gl=US&ceid=US:en",
+        "https://www.theguardian.com/world/americas/rss",
+        "https://foreignpolicy.com/feed/",
     ],
-    "AZJA I INDO-PACYFIK": [
+    "🌍 BLISKI WSCHÓD I AFRYKA": [
+        "https://www.aljazeera.com/xml/rss/all.xml",
+        "https://feeds.bbci.co.uk/news/world/rss.xml",
+        "https://www.timesofisrael.com/feed/",
+        "https://www.middleeasteye.net/rss",
+        "https://www.theguardian.com/world/africa/rss",
+    ],
+    "🌏 AZJA I INDO-PACYFIK": [
         "https://www.scmp.com/rss/91/feed",
         "https://thediplomat.com/feed/",
         "https://www3.nhk.or.jp/rss/news/cat0.xml",
+        GN + "asia.nikkei.com&hl=en-US&gl=US&ceid=US:en",
+        "https://www.thehindu.com/news/international/feeder/default.rss",
+    ],
+    "💹 GOSPODARKA, ENERGIA I TECH": [
+        GN + "ft.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "bloomberg.com&hl=en-US&gl=US&ceid=US:en",
+        "https://oilprice.com/rss/main",
+        "https://techcrunch.com/feed/",
     ],
 }
 
@@ -118,7 +142,7 @@ def fetch_news(seen_urls: set[str]) -> tuple[str, list[str]]:
                         continue
 
                     title = clean_html(entry.get("title", "Brak tytułu"))
-                    summary = clean_html(entry.get("summary", ""))[:220]
+                    summary = clean_html(entry.get("summary", ""))[:200]
 
                     region_articles.append(
                         f"- Tytuł: {title}\n  Opis: {summary}\n  Link: {link}"
@@ -134,10 +158,8 @@ def fetch_news(seen_urls: set[str]) -> tuple[str, list[str]]:
     return "\n\n".join(sections), fetched_urls
 
 
-def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) -> str:
+def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) -> dict:
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    edition = "☀️ PORANNY RAPORT" if now_pl.hour < 14 else "🌆 WIECZORNY RAPORT"
-    date_str = now_pl.strftime("%d.%m.%Y, %H:%M")
 
     if recent_reports:
         history_block = "\n\n---\n\n".join(
@@ -147,24 +169,37 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
         history_block = "Brak wcześniejszych raportów."
 
     prompt = f"""
-    Jesteś głównym analitykiem geopolitycznym. Przygotuj po polsku raport:
-    <b>{edition} ({date_str})</b>
+    Jesteś głównym analitykiem geopolitycznym i ekonomicznym. Przygotuj obszerny, konkretny raport po polsku na podstawie NOWYCH DANYCH.
 
-    ZASADY KRYTYCZNE (PAMIĘĆ I AKTUALIZACJE):
-    1. Poniżej masz POPRZEDNIE RAPORTY, które użytkownik już przeczytał.
-    2. ZAKAZ DUBLI: Jeśli w NOWYCH DANYCH pojawia się temat opisany już w poprzednich raportach i nie wnosi żadnych istotnych nowych faktów — CAŁKOWICIE GO POMIŃ.
-    3. AKTUALIZACJE (🔄): Jeśli nowe artykuły wnoszą ważny rozwój wydarzeń do wcześniejszego tematu (np. oficjalna reakcja, decyzja, eskalacja, nowe liczby) — uwzględnij go, zacznij nagłówek od „🔄 [AKTUALIZACJA]” i napisz krótko, co dokładnie nowego się wydarzyło względem poprzedniego raportu.
-    4. Podziel raport na sekcje (pomiń sekcję, jeśli nie ma w niej nic nowego):
-       <b>🇵🇱 POLSKA</b>
-       <b>🇪🇺 EUROPA I WSCHÓD</b>
-       <b>🌍 ŚWIAT I GEOPOLITYKA</b>
-       <b>🌏 AZJA I PACYFIK</b>
-    5. Usuń duplikaty między mediami i wybierz maksymalnie 10–12 najważniejszych, świeżych punktów.
-    6. Każdy punkt to: pogrubiony krótki nagłówek, 1–2 konkretne zdania sedna oraz link HTML: <a href="URL">Źródło</a>.
-    7. Używaj WYŁĄCZNIE linków z NOWYCH DANYCH. Nie wymyślaj URL-i.
-    8. FORMATOWANIE: Używaj TYLKO tagów HTML obsługiwanych przez Telegram: <b>, <i>, <a href="...">.
-       ZABRONIONE są tagi <p>, <br>, <ul>, <li>, <h1> oraz znaczniki Markdown (**, ##, ```).
-       Zawsze domykaj każdy otwarty tag HTML.
+    ZASADY KRYTYCZNE:
+    1. ZAKAZ DUBLI: Porównaj NOWE DANE z POPRZEDNIMI RAPORTAMI. Jeśli temat był już opisany i nie wnosi żadnych istotnych nowych faktów — POMIŃ GO.
+    2. AKTUALIZACJE: Jeśli pojawił się ważny rozwój wcześniejszego tematu (decyzja, eskalacja, oficjalna reakcja, nowe dane) — ustaw "is_update": true i opisz konkretnie, co nowego się wydarzyło.
+    3. SKALA RAPORTU: Wybierz od 20 do 28 najważniejszych, unikalnych wydarzeń (po 3-5 na sekcję), łącząc doniesienia z różnych mediów o tym samym zdarzeniu w jeden punkt.
+    4. SEKCJE (użyj dokładnie tych nazw, pomiń sekcję tylko jeśli nie ma w niej nic nowego):
+       - "🇵🇱 POLSKA"
+       - "🇪🇺 EUROPA I WSCHÓD"
+       - "🇺🇸 AMERYKI"
+       - "🌍 BLISKI WSCHÓD I AFRYKA"
+       - "🌏 AZJA I INDO-PACYFIK"
+       - "💹 GOSPODARKA, ENERGIA I TECH"
+    5. LINKI: W polu "url" podaj WYŁĄCZNIE dokładny link z NOWYCH DANYCH. W "source_name" podaj krótką nazwę medium (np. "Reuters", "OSW", "BBC", "Rzeczpospolita").
+    6. Zwróć WYŁĄCZNIE poprawny JSON w tym schemacie (bez tagów HTML ani Markdown w tekstach):
+    {{
+      "sections": [
+        {{
+          "title": "🇵🇱 POLSKA",
+          "items": [
+            {{
+              "is_update": false,
+              "headline": "Krótki, konkretny nagłówek",
+              "summary": "1-2 treściwe zdania sedna sprawy.",
+              "source_name": "Nazwa medium",
+              "url": "https://..."
+            }}
+          ]
+        }}
+      ]
+    }}
 
     POPRZEDNIE RAPORTY (JUŻ WYSŁANE):
     {history_block}
@@ -178,17 +213,52 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json"
+                ),
             )
-            break
-        except Exception:
+            text = response.text.strip()
+            text = re.sub(r"^```json\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
+            return json.loads(text)
+        except Exception as e:
             if attempt == 2:
                 raise
-            print(f"Serwer AI zajęty, ponawiam za 10s... (próba {attempt + 1}/3)")
+            print(f"Ponawiam próbę generowania AI za 10s ({e})... ({attempt + 1}/3)")
             time.sleep(10)
 
-    text = response.text.strip()
-    text = re.sub(r"^```html\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
-    return text
+
+def render_telegram_html(data: dict, now_pl: datetime) -> tuple[str, str]:
+    """Buduje 100% poprawny HTML dla Telegrama oraz czystą wersję do historii."""
+    edition = "☀️ PORANNY RAPORT ŚWIATA" if now_pl.hour < 14 else "🌆 WIECZORNY RAPORT ŚWIATA"
+    date_str = now_pl.strftime("%d.%m.%Y, %H:%M")
+
+    html_blocks = [f"<b>{html.escape(edition)} ({date_str})</b>"]
+    plain_blocks = [f"{edition} ({date_str})"]
+
+    for sec in data.get("sections", []):
+        items = sec.get("items", [])
+        if not items:
+            continue
+
+        sec_title = str(sec.get("title", "")).strip()
+        html_blocks.append(f"<b>{html.escape(sec_title)}</b>")
+        plain_blocks.append(sec_title)
+
+        for item in items:
+            prefix = "🔄 [AKTUALIZACJA] " if item.get("is_update") else "• "
+            headline = str(item.get("headline", "")).strip()
+            summary = str(item.get("summary", "")).strip()
+            source = str(item.get("source_name", "Źródło")).strip() or "Źródło"
+            url = str(item.get("url", "")).strip()
+
+            h_line = f"<b>{html.escape(prefix + headline)}</b>\n{html.escape(summary)}"
+            if url.startswith(("http://", "https://")):
+                h_line += f' — <a href="{html.escape(url, quote=True)}">{html.escape(source)}</a>'
+
+            html_blocks.append(h_line)
+            plain_blocks.append(f"- {prefix}{headline}: {summary}")
+
+    return "\n\n".join(html_blocks), "\n".join(plain_blocks)
 
 
 def split_message(text: str, max_len: int = TELEGRAM_MAX_LEN) -> list[str]:
@@ -203,16 +273,7 @@ def split_message(text: str, max_len: int = TELEGRAM_MAX_LEN) -> list[str]:
             if current_chunk:
                 chunks.append(current_chunk.strip())
                 current_chunk = ""
-
-            if len(paragraph) > max_len:
-                for line in paragraph.split("\n"):
-                    if len(current_chunk) + len(line) + 1 > max_len:
-                        chunks.append(current_chunk.strip())
-                        current_chunk = line + "\n"
-                    else:
-                        current_chunk += line + "\n"
-            else:
-                current_chunk = paragraph + "\n\n"
+            current_chunk = paragraph + "\n\n"
         else:
             current_chunk += paragraph + "\n\n"
 
@@ -228,21 +289,16 @@ def send_telegram(text: str):
     url = "htt" + "ps://" + f"api.telegram.org/bot{token}/sendMessage"
 
     chunks = split_message(text)
+    total = len(chunks)
     for i, chunk in enumerate(chunks, start=1):
+        header = f"<i>[{i}/{total}]</i>\n\n" if total > 1 else ""
         payload = {
             "chat_id": chat_id,
-            "text": chunk,
+            "text": header + chunk,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
         resp = requests.post(url, json=payload, timeout=15)
-        if not resp.ok and "parse entities" in resp.text:
-            print(f"[INFO] Błędny HTML w części {i}, wysyłam jako czysty tekst...")
-            plain = re.sub(r'<a href="([^"]+)">([^<]+)</a>', r'\2 (\1)', chunk)
-            plain = re.sub(r"<[^>]+>", "", plain)
-            payload.pop("parse_mode", None)
-            payload["text"] = plain
-            resp = requests.post(url, json=payload, timeout=15)
         if not resp.ok:
             print(f"[BŁĄD TELEGRAMA część {i}]: {resp.text}")
             resp.raise_for_status()
@@ -260,15 +316,16 @@ if __name__ == "__main__":
     history = load_history()
     seen_set = set(history["seen_urls"])
 
-    print("Pobieranie nowych artykułów...")
+    print("Pobieranie nowych artykułów z 35 źródeł...")
     raw_news, new_urls = fetch_news(seen_set)
 
     if not raw_news.strip():
         print("Brak nowych artykułów od ostatniego raportu.")
     else:
         print(f"Znaleziono {len(new_urls)} nowych artykułów. Generuję raport...")
-        briefing = summarize_news(raw_news, history["recent_reports"], now_pl)
+        data = summarize_news(raw_news, history["recent_reports"], now_pl)
+        html_report, plain_report = render_telegram_html(data, now_pl)
         print("Wysyłanie na Telegram...")
-        send_telegram(briefing)
-        save_history(history, new_urls, briefing, now_pl.strftime("%d.%m.%Y %H:%M"))
+        send_telegram(html_report)
+        save_history(history, new_urls, plain_report, now_pl.strftime("%d.%m.%Y %H:%M"))
         print("Gotowe! Pamięć raportów zaktualizowana.")
