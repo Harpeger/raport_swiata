@@ -16,13 +16,14 @@ MAX_ARTICLES_PER_FEED = 8
 TELEGRAM_MAX_LEN = 3900
 HISTORY_FILE = "history.json"
 MAX_HISTORY_REPORTS = 3
-MAX_SEEN_URLS = 1500
+MAX_SEEN_URLS = 2000
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/2.0)"
+    "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/2.1)"
 }
 
 GN = "htt" + "ps://news.google.com/rss/search?q=site:"
+GN_SEARCH = "htt" + "ps://news.google.com/rss/search?q="
 
 FEEDS = {
     "🇵🇱 POLSKA": [
@@ -71,6 +72,18 @@ FEEDS = {
         GN + "bloomberg.com&hl=en-US&gl=US&ceid=US:en",
         "https://oilprice.com/rss/main",
         "https://techcrunch.com/feed/",
+    ],
+    "🤖 SZTUCZNA INTELIGENCJA (AI)": [
+        "https://techcrunch.com/category/artificial-intelligence/feed/",
+        "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+        "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+        "https://venturebeat.com/category/ai/feed/",
+        "https://the-decoder.com/feed/",
+        "https://blog.google/technology/ai/rss/",
+        "https://huggingface.co/blog/feed.xml",
+        GN + "openai.com+OR+site:anthropic.com&hl=en-US&gl=US&ceid=US:en",
+        GN_SEARCH + "artificial+intelligence+OR+OpenAI+OR+Anthropic+OR+Gemini+OR+LLM+OR+Nvidia+AI&hl=en-US&gl=US&ceid=US:en",
+        GN_SEARCH + "sztuczna+inteligencja+OR+modele+AI&hl=pl&gl=PL&ceid=PL:pl",
     ],
 }
 
@@ -169,12 +182,12 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
         history_block = "Brak wcześniejszych raportów."
 
     prompt = f"""
-    Jesteś głównym analitykiem geopolitycznym i ekonomicznym. Przygotuj obszerny, konkretny raport po polsku na podstawie NOWYCH DANYCH.
+    Jesteś głównym analitykiem geopolitycznym, ekonomicznym oraz technologii AI. Przygotuj obszerny, konkretny raport po polsku na podstawie NOWYCH DANYCH.
 
     ZASADY KRYTYCZNE:
     1. ZAKAZ DUBLI: Porównaj NOWE DANE z POPRZEDNIMI RAPORTAMI. Jeśli temat był już opisany i nie wnosi żadnych istotnych nowych faktów — POMIŃ GO.
     2. AKTUALIZACJE: Jeśli pojawił się ważny rozwój wcześniejszego tematu (decyzja, eskalacja, oficjalna reakcja, nowe dane) — ustaw "is_update": true i opisz konkretnie, co nowego się wydarzyło.
-    3. SKALA RAPORTU: Wybierz od 20 do 28 najważniejszych, unikalnych wydarzeń (po 3-5 na sekcję), łącząc doniesienia z różnych mediów o tym samym zdarzeniu w jeden punkt.
+    3. SKALA RAPORTU: Wybierz od 25 do 35 najważniejszych, unikalnych wydarzeń (po 3-5 na sekcję geopolityczną oraz 5-7 w sekcji AI), łącząc doniesienia z różnych mediów o tym samym zdarzeniu w jeden punkt.
     4. SEKCJE (użyj dokładnie tych nazw, pomiń sekcję tylko jeśli nie ma w niej nic nowego):
        - "🇵🇱 POLSKA"
        - "🇪🇺 EUROPA I WSCHÓD"
@@ -182,7 +195,8 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
        - "🌍 BLISKI WSCHÓD I AFRYKA"
        - "🌏 AZJA I INDO-PACYFIK"
        - "💹 GOSPODARKA, ENERGIA I TECH"
-    5. LINKI: W polu "url" podaj WYŁĄCZNIE dokładny link z NOWYCH DANYCH. W "source_name" podaj krótką nazwę medium (np. "Reuters", "OSW", "BBC", "Rzeczpospolita").
+       - "🤖 SZTUCZNA INTELIGENCJA (AI)" (wrzucaj tu WSZYSTKIE newsy o AI: nowe modele, narzędzia, agentów, badania, inwestycje, chipy AI i regulacje — nawet jeśli pochodzą ze źródeł z innych sekcji)
+    5. LINKI: W polu "url" podaj WYŁĄCZNIE dokładny link z NOWYCH DANYCH. W "source_name" podaj krótką nazwę medium (np. "TechCrunch", "The Verge", "Reuters", "OSW", "Bloomberg").
     6. Zwróć WYŁĄCZNIE poprawny JSON w tym schemacie (bez tagów HTML ani Markdown w tekstach):
     {{
       "sections": [
@@ -316,7 +330,7 @@ if __name__ == "__main__":
     history = load_history()
     seen_set = set(history["seen_urls"])
 
-    print("Pobieranie nowych artykułów z 35 źródeł...")
+    print("Pobieranie nowych artykułów z 45 źródeł...")
     raw_news, new_urls = fetch_news(seen_set)
 
     if not raw_news.strip():
