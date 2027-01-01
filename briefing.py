@@ -206,7 +206,7 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
             {{
               "is_update": false,
               "headline": "Krótki, konkretny nagłówek",
-              "summary": "1-2 treściwe zdania sedna sprawy.",
+              "summary": "3-4 konkretne zdania: co dokładnie się wydarzyło, jaki jest szerszy kontekst i jakie mogą być tego konsekwencje.",
               "source_name": "Nazwa medium",
               "url": "https://..."
             }}
