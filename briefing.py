@@ -13,11 +13,11 @@ from google import genai
 from google.genai import types
 
 HOURS_BACK = 18
-MAX_ARTICLES_PER_FEED = 6
+MAX_ARTICLES_PER_FEED = 15
 TELEGRAM_MAX_LEN = 3900
 HISTORY_FILE = "history.json"
 MAX_HISTORY_REPORTS = 3
-MAX_SEEN_URLS = 4000
+MAX_SEEN_URLS = 8000
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/3.0)"
@@ -273,7 +273,7 @@ def summarize_batch(
     ZASADY KRYTYCZNE:
     1. ZAKAZ DUBLI: Porównaj NOWE DANE z POPRZEDNIMI RAPORTAMI. Jeśli temat był już opisany i nie wnosi żadnych istotnych nowych faktów — POMIŃ GO.
     2. AKTUALIZACJE: Jeśli pojawił się ważny rozwój wcześniejszego tematu (decyzja, oficjalna reakcja, nowe dane) — ustaw "is_update": true i opisz konkretnie, co nowego się wydarzyło.
-    3. LICZBA PUNKTÓW: Wybierz 3-4 najważniejsze, unikalne wydarzenia na każdą sekcję (w sekcji AI 4-5), łącząc doniesienia różnych mediów o tym samym zdarzeniu w jeden punkt.
+    3. LICZBA PUNKTÓW: Wybierz 5-7 najważniejszych, unikalnych wydarzeń na każdą sekcję (w sekcji AI 6-8), łącząc doniesienia różnych mediów o tym samym zdarzeniu w jeden punkt.
     4. SEKCJE (użyj DOKŁADNIE tych nazw i kolejności; pomiń sekcję tylko jeśli nie ma w niej nic nowego):
 {sections_list}
     5. STYL I OBIEKTYWIZM (NAJWAŻNIEJSZE):
