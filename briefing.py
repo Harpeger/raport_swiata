@@ -17,7 +17,7 @@ MAX_ARTICLES_PER_FEED = 6
 TELEGRAM_MAX_LEN = 3900
 HISTORY_FILE = "history.json"
 MAX_HISTORY_REPORTS = 3
-MAX_SEEN_URLS = 3000
+MAX_SEEN_URLS = 4000
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/3.0)"
@@ -46,13 +46,20 @@ BATCH_1_FEEDS = {
         "https://www.euronews.com/rss",
         "https://www.theguardian.com/world/europe-news/rss",
         "https://meduza.io/rss/en/all",
+        GN + "balkaninsight.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "eurasianet.org&hl=en-US&gl=US&ceid=US:en",
+        GN + "err.ee+OR+site:lrt.lt&hl=en-US&gl=US&ceid=US:en",
     ],
-    "🇺🇸 AMERYKI": [
+    "🌎 AMERYKI": [
         "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
         GN + "reuters.com&hl=en-US&gl=US&ceid=US:en",
         GN + "apnews.com&hl=en-US&gl=US&ceid=US:en",
         "https://www.theguardian.com/world/americas/rss",
         "https://foreignpolicy.com/feed/",
+        "https://en.mercopress.com/rss/",
+        "https://www.cbc.ca/webfeed/rss/rss-world",
+        GN + "americasquarterly.org+OR+site:brazilian.report&hl=en-US&gl=US&ceid=US:en",
+        GN + "batimes.com.ar+OR+site:mexiconewsdaily.com&hl=en-US&gl=US&ceid=US:en",
     ],
     "🌍 BLISKI WSCHÓD I AFRYKA": [
         "https://www.aljazeera.com/xml/rss/all.xml",
@@ -60,6 +67,11 @@ BATCH_1_FEEDS = {
         "https://www.timesofisrael.com/feed/",
         "https://www.middleeasteye.net/rss",
         "https://www.theguardian.com/world/africa/rss",
+        "https://www.africanews.com/feed/rss",
+        GN + "theafricareport.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "dailymaverick.co.za&hl=en-US&gl=US&ceid=US:en",
+        GN + "theeastafrican.co.ke+OR+site:premiumtimesng.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "al-monitor.com+OR+site:arabnews.com&hl=en-US&gl=US&ceid=US:en",
     ],
     "🌏 AZJA I INDO-PACYFIK": [
         "https://www.scmp.com/rss/91/feed",
@@ -67,6 +79,12 @@ BATCH_1_FEEDS = {
         "https://www3.nhk.or.jp/rss/news/cat0.xml",
         GN + "asia.nikkei.com&hl=en-US&gl=US&ceid=US:en",
         "https://www.thehindu.com/news/international/feeder/default.rss",
+        "https://indianexpress.com/section/india/feed/",
+        GN + "livemint.com+OR+site:economictimes.indiatimes.com&hl=en-US&gl=US&ceid=US:en",
+        "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6511",
+        GN + "straitstimes.com+OR+site:bangkokpost.com+OR+site:thejakartapost.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "en.yna.co.kr+OR+site:koreaherald.com&hl=en-US&gl=US&ceid=US:en",
+        "https://www.abc.net.au/news/feed/2942460/rss.xml",
     ],
 }
 
@@ -209,7 +227,7 @@ def fetch_batch_news(feeds_dict: dict, seen_urls: set[str]) -> tuple[str, list[s
     fetched_urls = []
 
     tasks = [(region, url) for region, urls in feeds_dict.items() for url in urls]
-    with ThreadPoolExecutor(max_workers=12) as executor:
+    with ThreadPoolExecutor(max_workers=16) as executor:
         future_map = {
             executor.submit(fetch_single_feed, url, cutoff, seen_urls): region
             for region, url in tasks
@@ -418,7 +436,14 @@ if __name__ == "__main__":
             history["recent_reports"],
             list(BATCH_1_FEEDS.keys()),
             role_desc="Jesteś bezstronnym analitykiem geopolitycznym.",
-            extra_rules="Zachowaj absolutną neutralność polityczną — cytuj stanowiska stron zamiast je oceniać.",
+            extra_rules=(
+                "Zachowaj absolutną neutralność polityczną — cytuj stanowiska stron zamiast je oceniać. "
+                "Pilnuj równowagi geograficznej wewnątrz sekcji: w '🌎 AMERYKI' uwzględniaj obok USA także "
+                "Amerykę Łacińską i Kanadę; w '🌍 BLISKI WSCHÓD I AFRYKA' co najmniej 2 punkty poświęć Afryce "
+                "(m.in. Sahel, Afryka Wschodnia/Zachodnia, RPA); w '🌏 AZJA I INDO-PACYFIK' uwzględniaj "
+                "Indie, kraje ASEAN, Chiny/Tajwan, Japonię/Koreę i Australię; w '🇪🇺 EUROPA I WSCHÓD' "
+                "obok UE i Ukrainy zauważaj Bałkany, Kaukaz i Azję Centralną."
+            ),
         )
 
         print("Generuję Część 2 (AI, Rynki, Krypto, Cyber, Robotyka/Energia, Nauka)...")
