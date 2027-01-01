@@ -4,6 +4,7 @@ import json
 import html
 import time
 import calendar
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import feedparser
@@ -12,20 +13,20 @@ from google import genai
 from google.genai import types
 
 HOURS_BACK = 18
-MAX_ARTICLES_PER_FEED = 8
+MAX_ARTICLES_PER_FEED = 6
 TELEGRAM_MAX_LEN = 3900
 HISTORY_FILE = "history.json"
 MAX_HISTORY_REPORTS = 3
-MAX_SEEN_URLS = 2000
+MAX_SEEN_URLS = 3000
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/2.1)"
+    "User-Agent": "Mozilla/5.0 (compatible; MorningBriefingBot/3.0)"
 }
 
 GN = "htt" + "ps://news.google.com/rss/search?q=site:"
 GN_SEARCH = "htt" + "ps://news.google.com/rss/search?q="
 
-FEEDS = {
+BATCH_1_FEEDS = {
     "🇵🇱 POLSKA": [
         "https://www.osw.waw.pl/pl/rss.xml",
         "https://www.pism.pl/rss",
@@ -67,12 +68,9 @@ FEEDS = {
         GN + "asia.nikkei.com&hl=en-US&gl=US&ceid=US:en",
         "https://www.thehindu.com/news/international/feeder/default.rss",
     ],
-    "💹 GOSPODARKA, ENERGIA I TECH": [
-        GN + "ft.com&hl=en-US&gl=US&ceid=US:en",
-        GN + "bloomberg.com&hl=en-US&gl=US&ceid=US:en",
-        "https://oilprice.com/rss/main",
-        "https://techcrunch.com/feed/",
-    ],
+}
+
+BATCH_2_FEEDS = {
     "🤖 SZTUCZNA INTELIGENCJA (AI)": [
         "https://techcrunch.com/category/artificial-intelligence/feed/",
         "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
@@ -84,6 +82,37 @@ FEEDS = {
         GN + "openai.com+OR+site:anthropic.com&hl=en-US&gl=US&ceid=US:en",
         GN_SEARCH + "artificial+intelligence+OR+OpenAI+OR+Anthropic+OR+Gemini+OR+LLM+OR+Nvidia+AI&hl=en-US&gl=US&ceid=US:en",
         GN_SEARCH + "sztuczna+inteligencja+OR+modele+AI&hl=pl&gl=PL&ceid=PL:pl",
+    ],
+    "📊 RYNKI I MAKROEKONOMIA": [
+        GN + "ft.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "bloomberg.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "reuters.com+markets+OR+central+bank+OR+inflation&hl=en-US&gl=US&ceid=US:en",
+        GN + "cnbc.com+markets+OR+economy&hl=en-US&gl=US&ceid=US:en",
+        "https://oilprice.com/rss/main",
+    ],
+    "🪙 KRYPTO I FINANSE CYFROWE": [
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        GN + "theblock.co&hl=en-US&gl=US&ceid=US:en",
+        "https://cointelegraph.com/rss",
+        GN + "dlnews.com&hl=en-US&gl=US&ceid=US:en",
+    ],
+    "🛡️ CYBERBEZPIECZEŃSTWO, OBRONNOŚĆ I KOSMOS": [
+        "https://therecord.media/feed",
+        "https://www.bleepingcomputer.com/feed/",
+        "https://spacenews.com/feed/",
+        "https://breakingdefense.com/feed/",
+    ],
+    "⚙️ ROBOTYKA, PÓŁPRZEWODNIKI I ENERGIA": [
+        "https://spectrum.ieee.org/feeds/feed.rss",
+        "https://electrek.co/feed/",
+        GN + "semianalysis.com+OR+site:tomshardware.com+semiconductors+OR+TSMC+OR+ASML&hl=en-US&gl=US&ceid=US:en",
+        GN + "world-nuclear-news.org&hl=en-US&gl=US&ceid=US:en",
+    ],
+    "🧬 NAUKA I BIOTECH": [
+        "https://www.nature.com/nature.rss",
+        "https://www.sciencedaily.com/rss/top/science.xml",
+        "https://www.statnews.com/feed/",
+        "https://phys.org/rss-feed/",
     ],
 }
 
@@ -130,48 +159,71 @@ def is_recent(entry, cutoff_utc: datetime) -> bool:
     return pub_dt >= cutoff_utc
 
 
-def fetch_news(seen_urls: set[str]) -> tuple[str, list[str]]:
+def fetch_single_feed(url: str, cutoff: datetime, seen_urls: set[str]) -> tuple[list[str], list[str]]:
+    articles = []
+    urls_found = []
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=10)
+        resp.raise_for_status()
+        feed = feedparser.parse(resp.content)
+
+        count = 0
+        for entry in feed.entries:
+            if count >= MAX_ARTICLES_PER_FEED:
+                break
+            if not is_recent(entry, cutoff):
+                continue
+
+            link = entry.get("link", "").strip()
+            if not link or link in seen_urls:
+                continue
+
+            title = clean_html(entry.get("title", "Brak tytułu"))
+            summary = clean_html(entry.get("summary", ""))[:220]
+
+            articles.append(f"- Tytuł: {title}\n  Opis: {summary}\n  Link: {link}")
+            urls_found.append(link)
+            count += 1
+    except Exception as e:
+        print(f"[BŁĄD RSS] {url}: {e}")
+    return articles, urls_found
+
+
+def fetch_batch_news(feeds_dict: dict, seen_urls: set[str]) -> tuple[str, list[str]]:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=HOURS_BACK)
-    sections = []
+    region_results = {region: [] for region in feeds_dict}
     fetched_urls = []
 
-    for region, urls in FEEDS.items():
-        region_articles = []
-        for url in urls:
-            try:
-                resp = requests.get(url, headers=HEADERS, timeout=10)
-                resp.raise_for_status()
-                feed = feedparser.parse(resp.content)
+    tasks = [(region, url) for region, urls in feeds_dict.items() for url in urls]
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        future_map = {
+            executor.submit(fetch_single_feed, url, cutoff, seen_urls): region
+            for region, url in tasks
+        }
+        for future in as_completed(future_map):
+            region = future_map[future]
+            articles, urls_found = future.result()
+            region_results[region].extend(articles)
+            fetched_urls.extend(urls_found)
 
-                count = 0
-                for entry in feed.entries:
-                    if count >= MAX_ARTICLES_PER_FEED:
-                        break
-                    if not is_recent(entry, cutoff):
-                        continue
-
-                    link = entry.get("link", "").strip()
-                    if not link or link in seen_urls:
-                        continue
-
-                    title = clean_html(entry.get("title", "Brak tytułu"))
-                    summary = clean_html(entry.get("summary", ""))[:200]
-
-                    region_articles.append(
-                        f"- Tytuł: {title}\n  Opis: {summary}\n  Link: {link}"
-                    )
-                    fetched_urls.append(link)
-                    count += 1
-            except Exception as e:
-                print(f"[BŁĄD RSS] {url}: {e}")
-
-        if region_articles:
-            sections.append(f"=== {region} ===\n" + "\n".join(region_articles))
+    sections = []
+    for region in feeds_dict:
+        if region_results[region]:
+            sections.append(f"=== {region} ===\n" + "\n".join(region_results[region]))
 
     return "\n\n".join(sections), fetched_urls
 
 
-def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) -> dict:
+def summarize_batch(
+    raw_news: str,
+    recent_reports: list[dict],
+    section_names: list[str],
+    role_desc: str,
+    extra_rules: str,
+) -> list[dict]:
+    if not raw_news.strip():
+        return []
+
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
 
     if recent_reports:
@@ -181,32 +233,33 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
     else:
         history_block = "Brak wcześniejszych raportów."
 
+    sections_list = "\n".join(f'       - "{name}"' for name in section_names)
+
     prompt = f"""
-    Jesteś głównym analitykiem geopolitycznym, ekonomicznym oraz technologii AI. Przygotuj obszerny, konkretny raport po polsku na podstawie NOWYCH DANYCH.
+    {role_desc} Przygotuj konkretny, rzetelny raport po polsku na podstawie NOWYCH DANYCH.
 
     ZASADY KRYTYCZNE:
     1. ZAKAZ DUBLI: Porównaj NOWE DANE z POPRZEDNIMI RAPORTAMI. Jeśli temat był już opisany i nie wnosi żadnych istotnych nowych faktów — POMIŃ GO.
-    2. AKTUALIZACJE: Jeśli pojawił się ważny rozwój wcześniejszego tematu (decyzja, eskalacja, oficjalna reakcja, nowe dane) — ustaw "is_update": true i opisz konkretnie, co nowego się wydarzyło.
-    3. SKALA RAPORTU: Wybierz od 25 do 35 najważniejszych, unikalnych wydarzeń (po 3-5 na sekcję geopolityczną oraz 5-7 w sekcji AI), łącząc doniesienia z różnych mediów o tym samym zdarzeniu w jeden punkt.
-    4. SEKCJE (użyj dokładnie tych nazw, pomiń sekcję tylko jeśli nie ma w niej nic nowego):
-       - "🇵🇱 POLSKA"
-       - "🇪🇺 EUROPA I WSCHÓD"
-       - "🇺🇸 AMERYKI"
-       - "🌍 BLISKI WSCHÓD I AFRYKA"
-       - "🌏 AZJA I INDO-PACYFIK"
-       - "💹 GOSPODARKA, ENERGIA I TECH"
-       - "🤖 SZTUCZNA INTELIGENCJA (AI)" (wrzucaj tu WSZYSTKIE newsy o AI: nowe modele, narzędzia, agentów, badania, inwestycje, chipy AI i regulacje — nawet jeśli pochodzą ze źródeł z innych sekcji)
-    5. LINKI: W polu "url" podaj WYŁĄCZNIE dokładny link z NOWYCH DANYCH. W "source_name" podaj krótką nazwę medium (np. "TechCrunch", "The Verge", "Reuters", "OSW", "Bloomberg").
-    6. Zwróć WYŁĄCZNIE poprawny JSON w tym schemacie (bez tagów HTML ani Markdown w tekstach):
+    2. AKTUALIZACJE: Jeśli pojawił się ważny rozwój wcześniejszego tematu (decyzja, oficjalna reakcja, nowe dane) — ustaw "is_update": true i opisz konkretnie, co nowego się wydarzyło.
+    3. LICZBA PUNKTÓW: Wybierz 3-4 najważniejsze, unikalne wydarzenia na każdą sekcję (w sekcji AI 4-5), łącząc doniesienia różnych mediów o tym samym zdarzeniu w jeden punkt.
+    4. SEKCJE (użyj DOKŁADNIE tych nazw i kolejności; pomiń sekcję tylko jeśli nie ma w niej nic nowego):
+{sections_list}
+    5. STYL I OBIEKTYWIZM (NAJWAŻNIEJSZE):
+       - Podawaj wyłącznie czyste, weryfikowalne fakty wynikające bezpośrednio z danych źródłowych.
+       - ZABRONIONE jest nadinterpretowanie, narzucanie własnej narracji, ocenianie, moralizowanie oraz używanie sensacyjnych przymiotników (np. „przełomowy”, „szokujący”, „rewolucyjny”), jeśli nie wynikają wprost z faktów.
+       - {extra_rules}
+    6. DŁUGOŚĆ OPISU: Każdy punkt w polu "summary" ma mieć dokładnie 3-4 konkretne zdania: co dokładnie się wydarzyło, jaki jest szerszy kontekst oparty na faktach oraz jakie są zapowiedziane lub bezpośrednie konsekwencje.
+    7. LINKI: W polu "url" podaj WYŁĄCZNIE dokładny link z NOWYCH DANYCH. W "source_name" podaj krótką nazwę medium (np. "Nature", "Reuters", "CoinDesk", "IEEE Spectrum").
+    8. Zwróć WYŁĄCZNIE poprawny JSON w tym schemacie (bez tagów HTML ani Markdown):
     {{
       "sections": [
         {{
-          "title": "🇵🇱 POLSKA",
+          "title": "{section_names[0]}",
           "items": [
             {{
               "is_update": false,
-              "headline": "Krótki, konkretny nagłówek",
-              "summary": "3-4 konkretne zdania: co dokładnie się wydarzyło, jaki jest szerszy kontekst i jakie mogą być tego konsekwencje.",
+              "headline": "Krótki, neutralny, konkretny nagłówek",
+              "summary": "3-4 konkretne, faktograficzne zdania z kontekstem i konsekwencjami.",
               "source_name": "Nazwa medium",
               "url": "https://..."
             }}
@@ -229,30 +282,32 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
                 model="gemini-3.5-flash-lite",
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    response_mime_type="application/json"
+                    response_mime_type="application/json",
+                    temperature=0.2,
                 ),
             )
             text = response.text.strip()
             text = re.sub(r"^```json\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
             text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
-            return json.loads(text, strict=False)
+            parsed = json.loads(text, strict=False)
+            return parsed.get("sections", [])
         except Exception as e:
             if attempt == max_attempts - 1:
                 raise
             wait = min(15 * (attempt + 1), 60)
             print(f"Ponawiam próbę generowania AI za {wait}s ({e})... ({attempt + 1}/{max_attempts})")
             time.sleep(wait)
+    return []
 
 
-def render_telegram_html(data: dict, now_pl: datetime) -> tuple[str, str]:
-    """Buduje 100% poprawny HTML dla Telegrama oraz czystą wersję do historii."""
+def render_telegram_html(sections: list[dict], now_pl: datetime) -> tuple[str, str]:
     edition = "☀️ PORANNY RAPORT ŚWIATA" if now_pl.hour < 14 else "🌆 WIECZORNY RAPORT ŚWIATA"
     date_str = now_pl.strftime("%d.%m.%Y, %H:%M")
 
     html_blocks = [f"<b>{html.escape(edition)} ({date_str})</b>"]
     plain_blocks = [f"{edition} ({date_str})"]
 
-    for sec in data.get("sections", []):
+    for sec in sections:
         items = sec.get("items", [])
         if not items:
             continue
@@ -333,16 +388,45 @@ if __name__ == "__main__":
     history = load_history()
     seen_set = set(history["seen_urls"])
 
-    print("Pobieranie nowych artykułów z 45 źródeł...")
-    raw_news, new_urls = fetch_news(seen_set)
+    print("Pobieranie równoległe newsów (Część 1: Polska i Geopolityka)...")
+    raw_b1, urls_b1 = fetch_batch_news(BATCH_1_FEEDS, seen_set)
 
-    if not raw_news.strip():
+    print("Pobieranie równoległe newsów (Część 2: AI, Rynki, Krypto, Cyber, Tech, Nauka)...")
+    raw_b2, urls_b2 = fetch_batch_news(BATCH_2_FEEDS, seen_set | set(urls_b1))
+
+    all_new_urls = urls_b1 + urls_b2
+    if not raw_b1.strip() and not raw_b2.strip():
         print("Brak nowych artykułów od ostatniego raportu.")
     else:
-        print(f"Znaleziono {len(new_urls)} nowych artykułów. Generuję raport...")
-        data = summarize_news(raw_news, history["recent_reports"], now_pl)
-        html_report, plain_report = render_telegram_html(data, now_pl)
-        print("Wysyłanie na Telegram...")
-        send_telegram(html_report)
-        save_history(history, new_urls, plain_report, now_pl.strftime("%d.%m.%Y %H:%M"))
-        print("Gotowe! Pamięć raportów zaktualizowana.")
+        print(f"Znaleziono {len(all_new_urls)} nowych artykułów. Generuję Część 1 (Geopolityka)...")
+        sections_1 = summarize_batch(
+            raw_b1,
+            history["recent_reports"],
+            list(BATCH_1_FEEDS.keys()),
+            role_desc="Jesteś bezstronnym analitykiem geopolitycznym.",
+            extra_rules="Zachowaj absolutną neutralność polityczną — cytuj stanowiska stron zamiast je oceniać.",
+        )
+
+        print("Generuję Część 2 (AI, Rynki, Krypto, Cyber, Robotyka/Energia, Nauka)...")
+        sections_2 = summarize_batch(
+            raw_b2,
+            history["recent_reports"],
+            list(BATCH_2_FEEDS.keys()),
+            role_desc="Jesteś analitykiem rynków, technologii oraz redaktorem naukowym.",
+            extra_rules=(
+                "W sekcji '🧬 NAUKA I BIOTECH' stosuj rygor metodologiczny: podawaj nazwy instytucji/czasopism, "
+                "konkretne liczby i etap badań (np. badania na myszach, in vitro, faza kliniczna) oraz ich ograniczenia — "
+                "zero spekulacji i zero własnej narracji. W sekcjach '📊 RYNKI I MAKROEKONOMIA' oraz "
+                "'🪙 KRYPTO I FINANSE CYFROWE' podawaj twarde dane i decyzje bez porad inwestycyjnych."
+            ),
+        )
+
+        all_sections = sections_1 + sections_2
+        if not all_sections:
+            print("Brak nowych tematów po odfiltrowaniu duplikatów.")
+        else:
+            html_report, plain_report = render_telegram_html(all_sections, now_pl)
+            print("Wysyłanie na Telegram...")
+            send_telegram(html_report)
+            save_history(history, all_new_urls, plain_report, now_pl.strftime("%d.%m.%Y %H:%M"))
+            print("Gotowe! Pamięć raportów zaktualizowana.")
