@@ -99,14 +99,28 @@ BATCH_2_FEEDS = {
     "🛡️ CYBERBEZPIECZEŃSTWO, OBRONNOŚĆ I KOSMOS": [
         "https://therecord.media/feed",
         "https://www.bleepingcomputer.com/feed/",
+        "https://feeds.feedburner.com/TheHackersNews",
+        "https://krebsonsecurity.com/feed/",
+        "https://www.darkreading.com/rss.xml",
+        "https://sekurak.pl/feed/",
         "https://spacenews.com/feed/",
+        "https://arstechnica.com/space/feed/",
         "https://breakingdefense.com/feed/",
+        "https://warontherocks.com/feed/",
+        GN + "defensenews.com+OR+site:janes.com&hl=en-US&gl=US&ceid=US:en",
+        GN_SEARCH + "China+space+OR+ESA+OR+ISRO+OR+JAXA+satellite+OR+rocket&hl=en-US&gl=US&ceid=US:en",
     ],
     "⚙️ ROBOTYKA, PÓŁPRZEWODNIKI I ENERGIA": [
         "https://spectrum.ieee.org/feeds/feed.rss",
-        "https://electrek.co/feed/",
-        GN + "semianalysis.com+OR+site:tomshardware.com+semiconductors+OR+TSMC+OR+ASML&hl=en-US&gl=US&ceid=US:en",
+        "https://www.therobotreport.com/feed/",
+        "https://techxplore.com/rss-feed/robotics-news/",
+        "https://semiengineering.com/feed/",
+        "https://www.canarymedia.com/rss.rss",
+        "https://www.pv-magazine.com/feed/",
+        GN + "digitimes.com+OR+site:trendforce.com&hl=en-US&gl=US&ceid=US:en",
+        GN + "semianalysis.com+OR+site:eetimes.com&hl=en-US&gl=US&ceid=US:en",
         GN + "world-nuclear-news.org&hl=en-US&gl=US&ceid=US:en",
+        GN_SEARCH + "humanoid+robot+OR+Unitree+OR+Figure+AI+OR+Boston+Dynamics+OR+solid-state+battery+OR+nuclear+fusion&hl=en-US&gl=US&ceid=US:en",
     ],
     "🧬 NAUKA I BIOTECH": [
         "https://www.nature.com/nature.rss",
@@ -417,7 +431,7 @@ if __name__ == "__main__":
                 "W sekcji '🧬 NAUKA I BIOTECH' stosuj rygor metodologiczny: podawaj nazwy instytucji/czasopism, "
                 "konkretne liczby i etap badań (np. badania na myszach, in vitro, faza kliniczna) oraz ich ograniczenia — "
                 "zero spekulacji i zero własnej narracji. W sekcjach '📊 RYNKI I MAKROEKONOMIA' oraz "
-                "'🪙 KRYPTO I FINANSE CYFROWE' podawaj twarde dane i decyzje bez porad inwestycyjnych."
+                "'🪙 KRYPTO I FINANSE CYFROWE' podawaj twarde dane i decyzje bez porad inwestycyjnych. W sekcjach '🛡️ CYBERBEZPIECZEŃSTWO, OBRONNOŚĆ I KOSMOS' oraz '⚙️ ROBOTYKA, PÓŁPRZEWODNIKI I ENERGIA' dbaj o perspektywę globalną (Azja, Europa, USA — m.in. Tajwan, Chiny, Japonia, UE) i wybieraj wyłącznie konkretne wdrożenia, incydenty i dane przemysłowe zamiast zapowiedzi PR."
             ),
         )
 
