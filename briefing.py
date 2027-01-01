@@ -222,7 +222,8 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
     {raw_news}
     """
 
-    for attempt in range(3):
+    max_attempts = 6
+    for attempt in range(max_attempts):
         try:
             response = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
@@ -233,12 +234,14 @@ def summarize_news(raw_news: str, recent_reports: list[dict], now_pl: datetime) 
             )
             text = response.text.strip()
             text = re.sub(r"^```json\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
-            return json.loads(text)
+            text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
+            return json.loads(text, strict=False)
         except Exception as e:
-            if attempt == 2:
+            if attempt == max_attempts - 1:
                 raise
-            print(f"Ponawiam próbę generowania AI za 10s ({e})... ({attempt + 1}/3)")
-            time.sleep(10)
+            wait = min(15 * (attempt + 1), 60)
+            print(f"Ponawiam próbę generowania AI za {wait}s ({e})... ({attempt + 1}/{max_attempts})")
+            time.sleep(wait)
 
 
 def render_telegram_html(data: dict, now_pl: datetime) -> tuple[str, str]:
